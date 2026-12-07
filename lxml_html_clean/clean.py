@@ -143,6 +143,13 @@ def _local_name(name):
     return name.rsplit('}', 1)[-1].rsplit(':', 1)[-1].lower()
 
 
+# Local (lower-case, namespace- and prefix-free) names of the link-bearing
+# attributes.  ``rewrite_links`` only visits the lower-case spellings in
+# ``defs.link_attrs``; in an XML-parsed (XHTML) tree, attribute names keep
+# their original case, so ``HREF`` or ``xlink:HREF`` would never be scrubbed.
+_link_attr_local_names = frozenset(_local_name(name) for name in defs.link_attrs)
+
+
 def _remove_attrs_that_bypass_link_cleaning(doc):
     """Remove script-bearing attributes that ``rewrite_links`` cannot clean.
 
@@ -506,10 +513,24 @@ class Cleaner:
                 for el in doc.iter(etree.Element):
                     attrib = el.attrib
                     for aname in attrib.keys():
-                        if aname.startswith('on'):
+                        # Compare without case/namespace: an XML-parsed tree
+                        # keeps names like ``OnError`` or ``ONCLICK``, which a
+                        # browser still runs as event handlers.
+                        if _local_name(aname).startswith('on'):
                             del attrib[aname]
             doc.rewrite_links(self._remove_javascript_link,
                               resolve_base_href=False)
+            # rewrite_links only visits the lower-case link attributes in
+            # defs.link_attrs, so scrub javascript: from link attributes whose
+            # name keeps a different case or a namespace prefix as well.
+            for el in doc.iter(etree.Element):
+                attrib = el.attrib
+                for aname in attrib.keys():
+                    if _local_name(aname) in _link_attr_local_names:
+                        value = attrib[aname]
+                        new = self._remove_javascript_link(value)
+                        if new != value:
+                            attrib[aname] = new
             _remove_attrs_that_bypass_link_cleaning(doc)
             # If we're deleting style then we don't have to remove JS links
             # from styles, otherwise...
@@ -595,11 +616,16 @@ class Cleaner:
         _remove = deque()
         _kill = deque()
         for el in doc.iter():
-            if el.tag in kill_tags:
+            tag = el.tag
+            # Match kill/remove tags without case or namespace too, so an
+            # XML-parsed tree cannot smuggle <SCRIPT> or an SVG-namespace
+            # <script> past tag removal (comments/PIs keep their function tag).
+            ltag = _local_name(tag) if isinstance(tag, str) else tag
+            if tag in kill_tags or ltag in kill_tags:
                 if self.allow_element(el):
                     continue
                 _kill.append(el)
-            elif el.tag in remove_tags:
+            elif tag in remove_tags or ltag in remove_tags:
                 if self.allow_element(el):
                     continue
                 _remove.append(el)

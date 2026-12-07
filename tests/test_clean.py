@@ -321,6 +321,66 @@ class CleanerTest(unittest.TestCase):
         self.assertIn('from="0"', out)
         self.assertIn('to="10"', out)
 
+    # --- XML-parsed (XHTML) trees keep the original case and namespaces of
+    # names, which browsers read case-insensitively after HTML serialization.
+    # The cleaner must normalize names before its on*/link/tag comparisons
+    # (GHSA-3f64-pc2w-pr3h, which subsumes GHSA-vjxv-5pfx-4p7f). ---
+
+    XHTML_NS = 'xmlns="http://www.w3.org/1999/xhtml"'
+
+    def _clean_xhtml(self, xml, **options):
+        element = lxml.etree.fromstring(xml, lxml.html.xhtml_parser)
+        Cleaner(**options)(element)
+        return lxml.html.tostring(element, encoding='unicode')
+
+    def test_uppercase_event_attribute_removed_in_xhtml(self):
+        for name in ('OnError', 'ONERROR', 'OnClick', 'ONTOGGLE'):
+            xml = ('<div %s><img src="x" %s="document.title=1"/></div>'
+                   % (self.XHTML_NS, name))
+            out = self._clean_xhtml(xml, safe_attrs_only=False)
+            self.assertNotIn(name, out, name)
+            self.assertNotIn('document.title', out, name)
+        # default Cleaner was already safe
+        xml = ('<div %s><img src="x" OnError="document.title=1"/></div>'
+               % self.XHTML_NS)
+        self.assertNotIn('OnError', self._clean_xhtml(xml))
+
+    def test_uppercase_and_prefixed_link_attribute_scrubbed_in_xhtml(self):
+        out = self._clean_xhtml(
+            '<div %s><a HREF="javascript:alert(1)">x</a>'
+            '<img SRC="y"/></div>' % self.XHTML_NS,
+            safe_attrs_only=False)
+        self.assertNotIn('javascript', out)
+        self.assertIn('SRC="y"', out)  # harmless link attribute preserved
+        # xlink:HREF (upper case, prefixed) on an SVG <a>
+        ns = (self.XHTML_NS +
+              ' xmlns:xlink="http://www.w3.org/1999/xlink"')
+        out = self._clean_xhtml(
+            '<svg %s><a xlink:HREF="javascript:alert(1)"><text>x</text>'
+            '</a></svg>' % ns,
+            safe_attrs_only=False, remove_unknown_tags=False)
+        self.assertNotIn('javascript', out)
+
+    def test_uppercase_and_namespaced_script_killed_in_xhtml(self):
+        for xml in (
+            '<div %s><SCRIPT>alert(1)</SCRIPT></div>' % self.XHTML_NS,
+            '<div %s><Script>alert(1)</Script></div>' % self.XHTML_NS,
+            '<div %s><script xmlns="http://www.w3.org/2000/svg">'
+            'alert(1)</script></div>' % self.XHTML_NS,
+        ):
+            out = self._clean_xhtml(xml, remove_unknown_tags=False)
+            self.assertNotIn('alert(1)', out, xml)
+            # default config removes it too
+            self.assertNotIn('<SCRIPT', self._clean_xhtml(xml))
+
+    def test_uppercase_removed_tag_unwrapped_in_xhtml(self):
+        # FORM is in remove_tags by default; its upper-case spelling must be
+        # unwrapped (content kept, tag gone) like the lower-case form.
+        out = self._clean_xhtml(
+            '<div %s><FORM><p>keep</p></FORM></div>' % self.XHTML_NS)
+        self.assertNotIn('FORM', out)
+        self.assertIn('keep', out)
+
     def test_sneaky_import_in_style(self):
         # Prevent "@@importimport" -> "@import" replacement etc.
         style_codes = [
