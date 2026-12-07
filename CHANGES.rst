@@ -3,6 +3,89 @@ lxml_html_clean changelog
 =========================
 
 
+0.4.8 (2026-12-17)
+==================
+
+Bugs fixed
+----------
+
+* Fixed an XSS vulnerability in the default ``Cleaner``. Some libxml2 versions
+  serialize an attribute value shaped like ``<!-- ... -->`` without escaping
+  ``<`` and ``>`` (an HTML server-side-include special case). When such a value
+  sat on an element inside a raw-text element such as ``<noscript>`` and
+  contained a literal ``</noscript>``, a scripting-enabled browser closed the
+  ``<noscript>`` at that point and ran the following markup, even though the
+  cleaner only ever saw an attribute value. Attributes whose value contains an
+  end tag that would close a raw-text ancestor are now dropped, regardless of
+  the libxml2 version in use (GHSA-3323-fw74-8g2x). Reported by Aleksandr
+  Kovalko (@gistrec).
+
+* Fixed an XSS vulnerability where a kept processing instruction
+  (``processing_instructions=False``) in an XML-parsed tree could break out of
+  the bogus comment a browser renders it as. libxml2 writes a PI verbatim as
+  ``<?target data>``, but a browser ends it at the first ``>`` -- or, inside a
+  raw-text element such as ``<noscript>``, at the ancestor's end tag -- turning
+  the rest of the data into live markup. Kept PIs whose data contains ``>`` or
+  an end tag closing a raw-text ancestor are now dropped. Reported by
+  @parker003.
+
+* Fixed several XSS vulnerabilities that only affected trees built by an XML
+  parser (``lxml.html.xhtml_parser`` / ``lxml.html.XHTMLParser``), where names
+  keep their original case and namespace, and that are later serialized as
+  HTML. The cleaner now compares attribute and tag names case- and
+  namespace-insensitively, so upper-case or prefixed event handlers
+  (``OnError``, ``ONCLICK``), link attributes (``HREF="javascript:..."``,
+  ``xlink:HREF``) and script or style tags (``<SCRIPT>``, an SVG/MathML-
+  namespace ``<script>`` or ``<style>``) no longer survive
+  ``safe_attrs_only=False`` / ``remove_unknown_tags=False``. HTML-string input
+  and the default ``Cleaner()`` were not affected (GHSA-3f64-pc2w-pr3h and
+  GHSA-h92m-gjx3-6mcc; subsumes the upper-case ``OnError`` report
+  GHSA-vjxv-5pfx-4p7f). Reported by @parker003, Eurico Nicacio (@euriconicacio)
+  and SangHyun Park (@zzado).
+
+* Fixed an XSS vulnerability where text following a child node of a
+  ``<style>`` element (its tail) was not sanitized. In an XML-parsed tree a
+  ``<style>`` can contain child elements, and the unchecked tail was emitted
+  unescaped on HTML serialization, allowing ``</style><img src=x
+  onerror=...>`` to break out of the style element under the default
+  ``Cleaner`` (GHSA-gv9m-3q9p-xh36). Child elements of a ``<style>`` are now
+  flattened to text before sanitization. Reported by @parker003.
+
+* Fixed a CSS ``@import`` filter bypass in the default configuration. A
+  ``/*`` inside a CSS string literal was treated as a comment start, so an
+  escaped ``@import`` placed between a string containing ``/*`` and a later
+  string containing ``*/`` was hidden from the filter and kept, letting a
+  page load an attacker-controlled stylesheet (GHSA-v9qw-6h72-8f88). CSS
+  comment scanning now skips string literals, and dangerous content hidden in
+  a comment is detected and removed per comment span regardless of how the
+  browser tokenizes it. Reported by @parker003.
+
+* Fixed an XSS vulnerability in the default ``Cleaner`` where a suspicious CSS
+  comment could survive sanitization. ``_remove_sneaky_css_comments`` replaced
+  each flagged comment with a whole-string ``str.replace``; when an earlier
+  comment was a suffix of a later one, the later comment no longer matched and
+  its body -- for example inside ``<svg>``/``<math>``/``<noscript><style>`` --
+  was left in the output. The replacement is now a single positional pass
+  (GHSA-2vjc-hhrc-5c47). Reported by Adam Palmer, CWA Security (@adam-palmer1).
+
+* Fixed quadratic (ReDoS-style) processing time in the default
+  ``clean_html()``. Removing many ``remove_tags`` / unknown / kill elements
+  called ``drop_tag()`` / ``drop_tree()`` once per element, which is O(n^2) in
+  the number of siblings; a single bulk pass is now used instead
+  (GHSA-p56g-5pvh-xcj2, reported by @parker003). Replacing many distinct
+  dangerous ``<style>`` CSS comments used a whole-string ``str.replace`` per
+  comment, also O(n^2); the replacement is now a single linear pass
+  (GHSA-g79m-65xp-2gf2, reported by SangHyun Park (@zzado); also reported as
+  GHSA-gmqm-frhc-gchq by @parker003 and GHSA-q2xf-656w-gc65 by Aariv Patel
+  (@draarivpatel-ui)).
+
+* Fixed an unhandled exception (crash) when a killed element was nested inside
+  another killed element, such as ``<textarea><script>``: the inner element was
+  already detached when its removal was attempted. The bulk removal above no
+  longer drops elements one by one, so it no longer hits this
+  (GHSA-4qrv-ph4h-32cc). Reported by Gideon Opukeme (@Gideon145).
+
+
 0.4.7 (2026-11-26)
 ==================
 
