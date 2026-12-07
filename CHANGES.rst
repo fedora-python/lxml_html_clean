@@ -22,6 +22,7 @@ Bugs fixed
   click). Both are now removed when ``javascript=True``. This is the same
   class of incomplete-blocklist issue as GHSA-4jhm-jv67-739f. The default
   ``Cleaner()`` uses ``safe_attrs_only=True`` and was never affected.
+  (CVE-2026-141556)
 
 * Fixed an XSS vulnerability when ``comments=False`` was used to keep
   comments. libxml2 parses the content of raw-text elements such as
@@ -38,7 +39,7 @@ Bugs fixed
   GHSA-5jfw-gq64-q45f, which had only been addressed for ``<style>`` text.
   The default ``Cleaner()`` removes all comments and was never affected.
   Benign comments, including commented-out markup inside ordinary elements,
-  are kept.
+  are kept. (CVE-2026-141555)
 
 
 0.4.6 (2026-10-26)
