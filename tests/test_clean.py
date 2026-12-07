@@ -958,6 +958,27 @@ class CleanerTest(unittest.TestCase):
         clean_html(html)
         self.assertLess(time.time() - start, 2.0, 'CSS comment strip is quadratic')
 
+    def test_quadratic_drop_tag_removal(self):
+        # Unwrapping removed/unknown tags called drop_tag() once per element,
+        # which is O(n^2) in the number of siblings (GHSA-p56g-5pvh-xcj2).
+        for unit in ('<form></form>', '<x></x>', '<blink>a</blink>'):
+            html = unit * 40000
+            start = time.time()
+            clean_html(html)
+            self.assertLess(time.time() - start, 2.0,
+                            'tag removal is quadratic for %r' % unit)
+
+    def test_bulk_removal_preserves_host_whitelist(self):
+        # The linear bulk removal must still honor allow_element: a whitelisted
+        # embedded element is kept, a non-whitelisted one of the same tag is
+        # removed.
+        cleaner = Cleaner(host_whitelist=['good.example'])
+        out = cleaner.clean_html(
+            '<div><iframe src="https://good.example/a"></iframe>'
+            '<iframe src="https://evil.example/b"></iframe></div>')
+        self.assertIn('good.example/a', out)
+        self.assertNotIn('evil.example', out)
+
     def test_redos_sneaky_css_comment_replacement(self):
         # Quadratic: _remove_sneaky_css_comments() used str.replace() per
         # flagged comment, each scanning/copying the whole stylesheet, so a

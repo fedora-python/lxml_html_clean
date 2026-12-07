@@ -672,11 +672,34 @@ class Cleaner:
                 el.tag = 'div'
             el.clear()
 
-        while _kill:
-            _kill.popleft().drop_tree()  # popleft to start with innermost elements
+        # Drop the collected elements.  Calling drop_tree()/drop_tag() once
+        # per element is O(n^2) (each call re-indexes its siblings), so use
+        # lxml's C-level bulk strippers instead.  An element can only be spared
+        # individually by allow_element() when a host_whitelist is set and its
+        # tag is one of the embedded-content tags, so only those fall back to
+        # the per-element path.
+        spareable = self._tag_link_attrs if self.host_whitelist else ()
 
+        kill_names = set()
+        while _kill:
+            el = _kill.popleft()
+            if el.tag in spareable:
+                el.drop_tree()
+            else:
+                kill_names.add(el.tag)
+        if kill_names:
+            # with_tail=False keeps each element's tail text, like drop_tree().
+            etree.strip_elements(doc, *kill_names, with_tail=False)
+
+        remove_names = set()
         while _remove:
-            _remove.pop().drop_tag()
+            el = _remove.popleft()
+            if el.tag in spareable:
+                el.drop_tag()
+            else:
+                remove_names.add(el.tag)
+        if remove_names:
+            etree.strip_tags(doc, *remove_names)
 
         if self.remove_unknown_tags:
             if allow_tags:
@@ -699,8 +722,10 @@ class Cleaner:
                     el = bad.pop(0)
                     el.tag = 'div'
                     el.attrib.clear()
-                for el in bad:
-                    el.drop_tag()
+                if bad:
+                    # Unwrap all disallowed tags in one linear pass rather than
+                    # calling drop_tag() per element (which would be O(n^2)).
+                    etree.strip_tags(doc, *{el.tag for el in bad})
         if self.add_nofollow:
             for el in _find_external_links(doc):
                 if not self.allow_follow(el):
