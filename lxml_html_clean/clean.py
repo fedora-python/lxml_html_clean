@@ -183,36 +183,67 @@ def _remove_attrs_that_bypass_link_cleaning(doc):
                     del attrib[aname]
 
 
+# Matches the next CSS comment opener or string-literal delimiter.  Used to
+# scan for comments while skipping over string literals, because ``/*`` inside
+# a CSS string (e.g. ``content:"/*"``) is not a comment -- a browser does not
+# start a comment there, so neither may we, or an ``@import`` hidden between
+# two such strings slips past the filter.
+_css_comment_or_string_re = re.compile(r'/\*|"|\'')
+
+
+def _iter_css_comment_spans(style):
+    """Yield ``(start, end)`` index pairs for each real CSS ``/* */`` comment.
+
+    A ``/*`` that appears inside a string literal is skipped, matching how a
+    browser tokenizes CSS.  Runs in O(n): the regex jumps between the few
+    interesting characters and the only per-character work is inside string
+    literals.
+    """
+    pos = 0
+    n = len(style)
+    while True:
+        match = _css_comment_or_string_re.search(style, pos)
+        if match is None:
+            return
+        token = match.group()
+        start = match.start()
+        if token == '/*':
+            end = style.find('*/', start + 2)
+            if end == -1:
+                yield (start, n)  # unclosed comment runs to the end
+                return
+            yield (start, end + 2)
+            pos = end + 2
+        else:
+            # Skip over the string literal (token is its opening quote).
+            i = start + 1
+            while i < n:
+                char = style[i]
+                if char == '\\':
+                    i += 2  # escaped character, including an escaped quote
+                    continue
+                if char == token:
+                    i += 1
+                    break
+                i += 1
+            pos = i
+
+
 def _remove_css_comments(style):
-    """Remove CSS /* ... */ comments in O(n) time using str.find()."""
+    """Remove CSS /* ... */ comments in O(n) time, preserving string literals."""
     parts = []
     pos = 0
-    while True:
-        start = style.find('/*', pos)
-        if start == -1:
-            parts.append(style[pos:])
-            break
+    for start, end in _iter_css_comment_spans(style):
         parts.append(style[pos:start])
-        end = style.find('*/', start + 2)
-        if end == -1:
-            break  # unclosed comment — drop rest of string
-        pos = end + 2
+        pos = end
+    parts.append(style[pos:])
     return ''.join(parts)
 
 
 def _iter_css_comments(style):
     """Yield each CSS comment string (including /* and */) in O(n) time."""
-    pos = 0
-    while True:
-        start = style.find('/*', pos)
-        if start == -1:
-            break
-        end = style.find('*/', start + 2)
-        if end == -1:
-            yield style[start:]
-            break
-        yield style[start:end+2]
-        pos = end + 2
+    for start, end in _iter_css_comment_spans(style):
+        yield style[start:end]
 
 
 _find_styled_elements = etree.XPath(
