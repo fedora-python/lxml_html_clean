@@ -381,6 +381,33 @@ class CleanerTest(unittest.TestCase):
         self.assertNotIn('FORM', out)
         self.assertIn('keep', out)
 
+    def test_style_child_tail_breakout_in_xhtml(self):
+        # In an XML-parsed tree <style> can have children; the text after a
+        # child (its tail) was emitted unescaped and could break out of
+        # <style> when serialized as HTML (GHSA-gv9m-3q9p-xh36). The default
+        # Cleaner must neutralize it for every child kind.
+        break_out = '&lt;/style&gt;&lt;img src=x onerror=alert(1)&gt;'
+        for kind, child in (
+            ('unknown', '<x/>'),
+            ('comment', '<!--c-->'),
+            ('kept', '<b>x</b>'),
+            ('nested', '<b><i/>t</b>'),
+            # </style> smuggled in a child's attribute rather than its tail
+            ('attribute', '<b title="%s">y</b>' % break_out),
+        ):
+            tail = '' if kind == 'attribute' else break_out
+            xml = ('<div %s><style>a{}%s%s</style></div>'
+                   % (self.XHTML_NS, child, tail))
+            out = self._clean_xhtml(xml)
+            self.assertNotIn('onerror', out, kind)
+            self.assertNotIn('<img', out, kind)
+
+    def test_style_without_children_unchanged_in_xhtml(self):
+        # A plain <style> (no child elements) must be preserved as before.
+        out = self._clean_xhtml(
+            '<div %s><style>p {color: red;}</style></div>' % self.XHTML_NS)
+        self.assertIn('color: red', out)
+
     def test_sneaky_import_in_style(self):
         # Prevent "@@importimport" -> "@import" replacement etc.
         style_codes = [

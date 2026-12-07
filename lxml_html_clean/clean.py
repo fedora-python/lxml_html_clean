@@ -190,6 +190,26 @@ def _remove_attrs_that_bypass_link_cleaning(doc):
                     del attrib[aname]
 
 
+def _style_text_content(el):
+    """Return all text inside a ``<style>`` element, flattening child elements.
+
+    An HTML ``<style>`` is a raw-text element and cannot contain child
+    elements, but an XML-parsed (XHTML) tree can.  When such a tree is
+    serialized as HTML, the text after a child (its ``tail``) is written
+    verbatim inside ``<style>``, so content such as
+    ``</style><img src=x onerror=...>`` would leave the element and run in the
+    browser.  Collapsing the element to the concatenation of all of its text
+    lets the normal CSS sanitization see and neutralize it; child elements
+    (where ``</style>`` could also hide in a tag or attribute) are dropped.
+    """
+    parts = [el.text or '']
+    for child in el:
+        if isinstance(child.tag, str):  # skip comment/PI bodies, keep tails
+            parts.append(_style_text_content(child))
+        parts.append(child.tail or '')
+    return ''.join(parts)
+
+
 # Matches the next CSS comment opener or string-literal delimiter.  Used to
 # scan for comments while skipping over string literals, because ``/*`` inside
 # a CSS string (e.g. ``content:"/*"``) is not a comment -- a browser does not
@@ -549,6 +569,14 @@ class Cleaner:
                     if el.get('type', '').lower().strip() == 'text/javascript':
                         el.drop_tree()
                         continue
+                    if len(el):
+                        # XML-parsed <style> can have child elements; flatten
+                        # them to text so nothing in a child's tail (or tag or
+                        # attribute) can break out of <style> when serialized.
+                        content = _style_text_content(el)
+                        for child in list(el):
+                            el.remove(child)
+                        el.text = content
                     old = el.text or ''
                     new = _replace_css_javascript('', old)
                     # The imported CSS can do anything; we just can't allow:
