@@ -240,12 +240,6 @@ def _remove_css_comments(style):
     return ''.join(parts)
 
 
-def _iter_css_comments(style):
-    """Yield each CSS comment string (including /* and */) in O(n) time."""
-    for start, end in _iter_css_comment_spans(style):
-        yield style[start:end]
-
-
 _find_styled_elements = etree.XPath(
     "descendant-or-self::*[@style]")
 
@@ -817,11 +811,21 @@ class Cleaner:
         in some specific context and that might cause code in CSS
         comments to run.
         """
-        for comment in _iter_css_comments(style):
+        # Rebuild the string in a single pass.  Replacing each flagged
+        # comment with str.replace() rescans and copies the whole stylesheet
+        # per comment, which is O(n^2) for many distinct dangerous comments.
+        parts = []
+        pos = 0
+        for start, end in _iter_css_comment_spans(style):
+            parts.append(style[pos:start])
+            comment = style[start:end]
             if _has_javascript_scheme(comment) or _looks_like_tag_content(comment):
-                style = style.replace(comment, "/* deleted */")
-
-        return style
+                parts.append("/* deleted */")
+            else:
+                parts.append(comment)
+            pos = end
+        parts.append(style[pos:])
+        return ''.join(parts)
 
     def clean_html(self, html):
         result_type = type(html)

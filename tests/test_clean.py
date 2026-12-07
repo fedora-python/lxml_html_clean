@@ -871,6 +871,19 @@ class CleanerTest(unittest.TestCase):
         clean_html(html)
         self.assertLess(time.time() - start, 2.0, 'CSS comment strip is quadratic')
 
+    def test_redos_sneaky_css_comment_replacement(self):
+        # Quadratic: _remove_sneaky_css_comments() used str.replace() per
+        # flagged comment, each scanning/copying the whole stylesheet, so a
+        # <style> with many distinct dangerous comments was O(n^2)
+        # (GHSA-gmqm-frhc-gchq / GHSA-g79m-65xp-2gf2).
+        comments = ''.join('/*<img onerror=%d>*/' % i for i in range(40000))
+        html = f'<style>{comments}</style>'
+        start = time.time()
+        result = clean_html(html)
+        self.assertLess(time.time() - start, 2.0,
+                        'sneaky CSS comment replacement is quadratic')
+        self.assertNotIn('onerror', result)
+
     def test_css_comments_dangerous_content_still_caught(self):
         # Dangerous content inside CSS comments must still be detected.
         cases = [
