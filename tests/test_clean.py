@@ -381,6 +381,43 @@ class CleanerTest(unittest.TestCase):
         self.assertNotIn('FORM', out)
         self.assertIn('keep', out)
 
+    def test_comment_shaped_attribute_breakout_in_noscript(self):
+        # Some libxml2 versions serialize a <!-- ... --> attribute value
+        # without escaping < and >. Inside <noscript> such a value containing
+        # </noscript> breaks out of the element in the browser and runs the
+        # following markup, even under the default Cleaner (GHSA-3323-fw74-8g2x).
+        handler = "<img src=x onerror='window.x=1'>"
+        payload = '<!--</noscript>%s-->' % handler
+        for attr, markup in (
+            ('title', '<p %s="%s">x</p>'),
+            ('alt', '<img %s="%s"/>'),
+            ('class', '<div><span %s="%s">y</span></div>'),  # two levels deep
+        ):
+            html = '<noscript>%s</noscript>' % (markup % (attr, payload))
+            # default Cleaner, and with javascript=False (which cannot help,
+            # since the browser builds the <img> from attribute text)
+            for cleaner in (Cleaner(), Cleaner(javascript=False)):
+                out = cleaner.clean_html(html)
+                self.assertNotIn('</noscript><img', out, (attr, cleaner))
+                self.assertNotIn('onerror', out, (attr, cleaner))
+
+    def test_comment_shaped_attribute_kept_when_inert(self):
+        # The same value is inert outside a raw-text element (the browser reads
+        # it as ordinary attribute data), so it must be preserved.
+        payload = "<!--</noscript><img src=x onerror='window.x=1'>-->"
+        out = clean_html('<div><p title="%s">x</p></div>' % payload)
+        self.assertIn('onerror', out)  # untouched
+        # An ordinary comment-shaped attribute (no raw-text ancestor, no
+        # ancestor end tag) must never be dropped, however libxml2 serializes
+        # it.
+        self.assertIn(
+            'note',
+            clean_html('<div title="&lt;!-- note --&gt;">x</div>'))
+        # A plain attribute inside <noscript> that cannot break out is kept.
+        self.assertIn(
+            'hello',
+            clean_html('<noscript><p title="hello">x</p></noscript>'))
+
     def test_style_child_tail_breakout_in_xhtml(self):
         # In an XML-parsed tree <style> can have children; the text after a
         # child (its tail) was emitted unescaped and could break out of

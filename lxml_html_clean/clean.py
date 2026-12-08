@@ -131,6 +131,46 @@ def _comment_breaks_out_of_raw_text_ancestor(el):
     return False
 
 
+def _remove_attrs_breaking_out_of_raw_text_ancestor(doc):
+    """Drop attributes whose value could close a raw-text ancestor element.
+
+    Some libxml2 versions serialize an attribute value shaped like
+    ``<!-- ... -->`` without escaping ``<`` and ``>`` (an HTML "server side
+    include" special case).  If such a value sits on an element inside a
+    raw-text element like ``<noscript>`` and contains a literal
+    ``</noscript>``, a scripting-enabled browser closes the ``<noscript>`` at
+    that point and runs whatever markup follows -- even though libxml2 (and the
+    cleaner) only ever saw an attribute value.  Remove any attribute that could
+    break out this way, independently of the libxml2 version in use.
+
+    Walks the tree once, keeping a stack of the raw-text elements currently
+    open, so the cost stays linear.
+    """
+    open_raw_text = []  # lower-case tag names of raw-text ancestors in scope
+    for action, el in etree.iterwalk(doc, events=('start', 'end')):
+        tag = el.tag
+        ltag = tag.lower() if isinstance(tag, str) else None
+        if action == 'start':
+            # An element's own attributes are serialized in its start tag,
+            # before the raw-text content begins, so only a raw-text *ancestor*
+            # (not the element itself) enables a break-out -- hence this runs
+            # before the element is pushed onto the stack below.
+            if open_raw_text and el.attrib:
+                ancestors = set(open_raw_text)
+                for aname in list(el.attrib.keys()):
+                    value = el.attrib[aname]
+                    if '</' not in value:
+                        continue
+                    end_tags = {name.lower()
+                                for name in _find_end_tag_names(value)}
+                    if end_tags & ancestors:
+                        del el.attrib[aname]
+            if ltag in _breakout_raw_text_elements:
+                open_raw_text.append(ltag)
+        elif ltag in _breakout_raw_text_elements:
+            open_raw_text.pop()
+
+
 # SVG animation elements can set another attribute at runtime.  When the
 # target is a link attribute, their value attributes carry a URL that
 # rewrite_links() never sees (they are not in defs.link_attrs).
@@ -726,6 +766,10 @@ class Cleaner:
                     # Unwrap all disallowed tags in one linear pass rather than
                     # calling drop_tag() per element (which would be O(n^2)).
                     etree.strip_tags(doc, *{el.tag for el in bad})
+        # Runs regardless of configuration: the break-out markup is created by
+        # the browser from attribute text, so the cleaner never sees it as an
+        # element and options like javascript=False cannot catch it.
+        _remove_attrs_breaking_out_of_raw_text_ancestor(doc)
         if self.add_nofollow:
             for el in _find_external_links(doc):
                 if not self.allow_follow(el):
