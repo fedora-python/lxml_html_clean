@@ -938,15 +938,15 @@ class Cleaner:
         # comment with str.replace() rescans and copies the whole stylesheet
         # per comment, which is O(n^2) for many distinct dangerous comments.
         parts = []
-        pos = 0
+        pos = 0  # start of the not-yet-copied run
         for start, end in _iter_css_comment_spans(style):
-            parts.append(style[pos:start])
             comment = style[start:end]
             if _has_javascript_scheme(comment) or _looks_like_tag_content(comment):
+                parts.append(style[pos:start])
                 parts.append("/* deleted */")
-            else:
-                parts.append(comment)
-            pos = end
+                pos = end
+        if not parts:
+            return style  # nothing flagged, happy path with no slicing and joining
         parts.append(style[pos:])
         return ''.join(parts)
 
