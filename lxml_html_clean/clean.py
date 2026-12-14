@@ -917,11 +917,13 @@ class Cleaner:
         that and remove only the Javascript from the style; this catches
         more sneaky attempts.
         """
-        style = _remove_css_comments(style)
-        style = self._decode_css_unicode_escapes(style)
-        style = style.replace('\\', '')
-        style = _substitute_whitespace('', style)
-        style = style.lower()
+        # Check the text outside comments only.  Dangerous content that lives
+        # *inside* a comment is handled per comment-span by
+        # _remove_sneaky_css_comments(), which removes just that span whatever
+        # the browser thinks the comment boundary is -- so we do not need to
+        # also scan the comment-kept text here (that over-deleted whole benign
+        # stylesheets whose comments merely mention a scheme or at-rule).
+        style = self._normalize_css_text(_remove_css_comments(style))
         if _has_javascript_scheme(style):
             return True
         if 'expression(' in style:
@@ -935,6 +937,17 @@ class Cleaner:
             # e.g. '<math><style><img src=x onerror=alert(1)></style></math>'
             return True
         return False
+
+    def _normalize_css_text(self, text):
+        """Decode CSS escapes, drop backslashes and whitespace, lower-case.
+
+        Puts obfuscated CSS into a canonical form for the scheme / expression /
+        @import / tag-content checks.
+        """
+        text = self._decode_css_unicode_escapes(text)
+        text = text.replace('\\', '')
+        text = _substitute_whitespace('', text)
+        return text.lower()
 
     def _remove_sneaky_css_comments(self, style):
         """
@@ -952,7 +965,15 @@ class Cleaner:
         pos = 0  # start of the not-yet-copied run
         for start, end in _iter_css_comment_spans(style):
             comment = style[start:end]
-            if _has_javascript_scheme(comment) or _looks_like_tag_content(comment):
+            # Also decode the comment (escapes, whitespace, case) and look for a
+            # hidden scheme / expression( / @import.  Removing the whole span
+            # neutralizes it whichever way the browser tokenizes the comment, so
+            # the enclosing stylesheet does not have to be discarded.
+            normalized = self._normalize_css_text(comment)
+            if (_has_javascript_scheme(comment) or _looks_like_tag_content(comment)
+                    or _has_javascript_scheme(normalized)
+                    or 'expression(' in normalized
+                    or '@import' in normalized):
                 parts.append(style[pos:start])
                 parts.append("/* deleted */")
                 pos = end
