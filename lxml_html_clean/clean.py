@@ -189,6 +189,15 @@ def _local_name(name):
     return name.rsplit('}', 1)[-1].rsplit(':', 1)[-1].lower()
 
 
+def _iter_by_local_name(doc, name):
+    """All elements whose local name (lower-cased, namespace- and prefix-free)
+    equals ``name``.
+
+    Returned as a list so the caller can mutate the tree while iterating.
+    """
+    return [el for el in doc.iter(etree.Element) if _local_name(el.tag) == name]
+
+
 # Local (lower-case, namespace- and prefix-free) names of the link-bearing
 # attributes.  ``rewrite_links`` only visits the lower-case spellings in
 # ``defs.link_attrs``; in an XML-parsed (XHTML) tree, attribute names keep
@@ -611,7 +620,11 @@ class Cleaner:
                     elif new != old:
                         el.set('style', new)
             if not self.style:
-                for el in list(doc.iter('style')):
+                # Match by local name: libxml2's HTML serializer writes any
+                # element whose local name is "style" (any case, any namespace,
+                # e.g. an SVG/MathML <style> or an XHTML-parsed <STYLE>) as raw
+                # text, so the sanitizer has to see that same set.
+                for el in _iter_by_local_name(doc, 'style'):
                     if el.get('type', '').lower().strip() == 'text/javascript':
                         el.drop_tree()
                         continue
@@ -647,8 +660,9 @@ class Cleaner:
             kill_tags.add('link')
         elif self.style or self.javascript:
             # We must get rid of included stylesheets if Javascript is not
-            # allowed, as you can put Javascript in them
-            for el in list(doc.iter('link')):
+            # allowed, as you can put Javascript in them.  Match by local name
+            # so a namespaced or upper-case <link> is handled too.
+            for el in _iter_by_local_name(doc, 'link'):
                 if 'stylesheet' in el.get('rel', '').lower():
                     # Note this kills alternate stylesheets as well
                     if not self.allow_element(el):

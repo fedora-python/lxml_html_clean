@@ -417,6 +417,24 @@ class CleanerTest(unittest.TestCase):
             'hello',
             clean_html('<noscript><p title="hello">x</p></noscript>'))
 
+    def test_namespaced_or_uppercase_style_text_sanitized(self):
+        # libxml2 serializes any element whose local name is "style" (any case,
+        # any namespace) as raw text, so its content must be sanitized. The
+        # style loop matches by local name, not doc.iter('style')
+        # (GHSA-3f64 follow-up, also covers GHSA-h92m-gjx3-6mcc).
+        payload = '&lt;img src=x onerror=alert(1)&gt;'
+        for markup in (
+            '<STYLE>%s</STYLE>' % payload,
+            '<x:style xmlns:x="urn:x">%s</x:style>' % payload,
+            '<svg xmlns="http://www.w3.org/2000/svg"><style>%s</style></svg>'
+            % payload,
+        ):
+            out = self._clean_xhtml('<div %s>%s</div>'
+                                    % (self.XHTML_NS, markup),
+                                    remove_unknown_tags=False)
+            self.assertNotIn('onerror', out, markup)
+            self.assertNotIn('<img', out, markup)
+
     def test_style_child_tail_breakout_in_xhtml(self):
         # In an XML-parsed tree <style> can have children; the text after a
         # child (its tail) was emitted unescaped and could break out of
