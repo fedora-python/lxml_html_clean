@@ -171,6 +171,24 @@ def _remove_attrs_breaking_out_of_raw_text_ancestor(doc):
             open_raw_text.pop()
 
 
+def _remove_breakout_processing_instructions(doc):
+    """Drop processing instructions that would break out when serialized to HTML.
+
+    libxml2 writes a PI verbatim as ``<?target data>``, but a browser renders
+    ``<?...>`` as a *bogus comment* that ends at the first ``>`` -- or, inside a
+    raw-text element such as ``<noscript>``, at the ancestor's end tag -- so any
+    PI whose data contains ``>`` (or an end tag that closes a raw-text ancestor)
+    turns the rest into live markup.  In an XML-parsed (XHTML) tree such PI data
+    survives, so drop these PIs.  Only relevant when PIs are otherwise kept
+    (``processing_instructions=False``); by default PIs are removed entirely.
+    """
+    bad = [el for el in doc.iter(etree.ProcessingInstruction)
+           if '>' in (el.text or '')
+           or _comment_breaks_out_of_raw_text_ancestor(el)]
+    for el in bad:
+        el.drop_tree()
+
+
 # SVG animation elements can set another attribute at runtime.  When the
 # target is a link attribute, their value attributes carry a URL that
 # rewrite_links() never sees (they are not in defs.link_attrs).
@@ -818,6 +836,10 @@ class Cleaner:
         # the browser from attribute text, so the cleaner never sees it as an
         # element and options like javascript=False cannot catch it.
         _remove_attrs_breaking_out_of_raw_text_ancestor(doc)
+        if not self.processing_instructions:
+            # PIs are kept in this configuration; drop the ones whose data would
+            # break out of a bogus comment when serialized as HTML.
+            _remove_breakout_processing_instructions(doc)
         if self.add_nofollow:
             for el in _find_external_links(doc):
                 if not self.allow_follow(el):

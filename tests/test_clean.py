@@ -417,6 +417,30 @@ class CleanerTest(unittest.TestCase):
             'hello',
             clean_html('<noscript><p title="hello">x</p></noscript>'))
 
+    def test_processing_instruction_breakout_dropped(self):
+        # libxml2 writes a PI verbatim as <?target data>, but a browser ends the
+        # bogus comment at the first > (or at a raw-text ancestor's end tag), so
+        # PI data containing > or </noscript> becomes live markup. With PIs kept
+        # (processing_instructions=False) these must be dropped.
+        for xml in (
+            '<div %s><p>a<?x ><img src=x onerror=alert(1)>?></p></div>'
+            % self.XHTML_NS,
+            '<div %s><noscript><?x </noscript><img src=x onerror=alert(1)>?>'
+            '</noscript></div>' % self.XHTML_NS,
+        ):
+            out = self._clean_xhtml(xml, processing_instructions=False)
+            self.assertNotIn('onerror', out, xml)
+            self.assertNotIn('<img', out, xml)
+
+    def test_benign_processing_instruction_kept(self):
+        # A PI whose data has no > cannot break out and must be preserved when
+        # PIs are kept.
+        out = self._clean_xhtml(
+            '<div %s><?xml-stylesheet type="text/css"?>x</div>'
+            % self.XHTML_NS,
+            processing_instructions=False)
+        self.assertIn('xml-stylesheet', out)
+
     def test_namespaced_or_uppercase_style_text_sanitized(self):
         # libxml2 serializes any element whose local name is "style" (any case,
         # any namespace) as raw text, so its content must be sanitized. The
