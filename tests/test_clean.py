@@ -1068,6 +1068,61 @@ class CleanerTest(unittest.TestCase):
         self.assertIn('good.example/a', out)
         self.assertNotIn('evil.example', out)
 
+    def test_host_whitelist_removal_is_linear(self):
+        # Non-whitelisted elements must not fall back to per-element drop_tree,
+        # which was quadratic with host_whitelist set (GHSA-p56g follow-up).
+        # The elements carry tail text ("x"), which is what made per-element
+        # drop_tree() quadratic (it rebuilds parent.text each time).
+        cleaner = Cleaner(host_whitelist=['good.example'])
+        html = ('<div>'
+                + '<iframe src="https://evil.example/x"></iframe>x' * 40000
+                + '</div>')
+        start = time.time()
+        cleaner.clean_html(html)
+        self.assertLess(time.time() - start, 2.0,
+                        'host_whitelist removal is quadratic')
+
+    def test_kill_with_tail_text_is_linear(self):
+        # drop_tree() is O(1) only without a tail; with tail text and no
+        # previous sibling it rebuilds parent.text, so a per-element loop is
+        # quadratic in the default config. Kill must be batched (GHSA-p56g
+        # follow-up). Each killed element below carries a tail ("x").
+        for unit in ('<script></script>x',       # kill via scripts=True
+                     '<input>x',                  # kill via forms=True
+                     '<!--c-->x',                 # kill via comments=True
+                     '<style type="text/javascript"></style>x',  # style-js loop
+                     '<link rel="stylesheet">x',  # link loop
+                     '<param>x'):                 # stray-param loop
+            html = '<div>' + unit * 40000 + '</div>'
+            start = time.time()
+            clean_html(html)
+            self.assertLess(time.time() - start, 2.0,
+                            'kill is quadratic for %r' % unit)
+
+    def test_nested_kill_elements_do_not_crash(self):
+        # A killed element nested in another killed element must not crash the
+        # removal (the detached-node case behind GHSA-4qrv-ph4h-32cc).
+        for html in ('<form><input><button><script>x</script></button></form>',
+                     '<textarea><script>x</script></textarea>',
+                     '<applet><applet>x</applet></applet>'):
+            out = clean_html(html)
+            self.assertNotIn('<script', out, html)
+
+    def test_allow_element_subclass_sparing_is_honored(self):
+        # Only rejected elements are removed, so a subclass that spares an
+        # element via allow_element keeps it, as 0.4.7 did (GHSA-p56g follow-up).
+        class Keep(Cleaner):
+            def allow_element(self, el):
+                if el.tag == 'blink' and el.get('class') == 'keep':
+                    return True
+                return super().allow_element(el)
+
+        out = Keep().clean_html(
+            '<div><blink class="keep">A</blink><blink>B</blink></div>')
+        self.assertIn('<blink class="keep">A</blink>', out)
+        self.assertNotIn('>B</blink>', out)  # the un-spared blink was unwrapped
+        self.assertIn('B', out)              # its content kept
+
     def test_redos_sneaky_css_comment_replacement(self):
         # Quadratic: _remove_sneaky_css_comments() used str.replace() per
         # flagged comment, each scanning/copying the whole stylesheet, so a

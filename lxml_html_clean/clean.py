@@ -205,6 +205,39 @@ def _iter_by_local_name(doc, name):
 _link_attr_local_names = frozenset(_local_name(name) for name in defs.link_attrs)
 
 
+# Private marker tags (in an internal namespace that cannot appear in parsed
+# HTML/XHTML) used to batch-remove a collected set of elements with a single
+# strip_elements()/strip_tags() call.
+_KILL_MARKER = '{https://lxml.de/lxml_html_clean/internal}kill'
+_UNWRAP_MARKER = '{https://lxml.de/lxml_html_clean/internal}unwrap'
+
+
+def _bulk_drop(doc, elements, marker, strip, **kwargs):
+    """Remove exactly ``elements`` from ``doc`` in one linear pass.
+
+    Each element is renamed to a private ``marker`` tag and then a single
+    ``strip`` call (``etree.strip_elements`` for kill / ``etree.strip_tags``
+    for unwrap) removes them all.  This is linear in the number of elements,
+    avoids the per-element ``drop_tree``/``drop_tag`` cost (which is quadratic
+    in the sibling count), and -- because only the collected elements are
+    renamed -- removes exactly the elements that were selected, honouring any
+    ``allow_element`` decision (including from a subclass).
+
+    Comment and PI nodes cannot be renamed (their ``.tag`` is a callable), so
+    their function tag is passed to ``strip`` directly; the set of such nodes is
+    always "all of them" here, which is what their presence in the list means.
+    """
+    names = set()
+    for el in elements:
+        if isinstance(el.tag, str):
+            el.tag = marker
+            names.add(marker)
+        else:
+            names.add(el.tag)
+    if names:
+        strip(doc, *names, **kwargs)
+
+
 def _remove_attrs_that_bypass_link_cleaning(doc):
     """Remove script-bearing attributes that ``rewrite_links`` cannot clean.
 
@@ -624,9 +657,12 @@ class Cleaner:
                 # element whose local name is "style" (any case, any namespace,
                 # e.g. an SVG/MathML <style> or an XHTML-parsed <STYLE>) as raw
                 # text, so the sanitizer has to see that same set.
+                js_styles = []
                 for el in _iter_by_local_name(doc, 'style'):
                     if el.get('type', '').lower().strip() == 'text/javascript':
-                        el.drop_tree()
+                        # Collect and bulk-remove below (per-element drop_tree()
+                        # is quadratic when the elements carry tail text).
+                        js_styles.append(el)
                         continue
                     if len(el):
                         # XML-parsed <style> can have child elements; flatten
@@ -648,6 +684,8 @@ class Cleaner:
 
                     if new != old:
                         el.text = new
+                _bulk_drop(doc, js_styles, _KILL_MARKER,
+                           etree.strip_elements, with_tail=False)
         if self.comments:
             kill_tags.add(etree.Comment)
         if self.processing_instructions:
@@ -661,12 +699,15 @@ class Cleaner:
         elif self.style or self.javascript:
             # We must get rid of included stylesheets if Javascript is not
             # allowed, as you can put Javascript in them.  Match by local name
-            # so a namespaced or upper-case <link> is handled too.
-            for el in _iter_by_local_name(doc, 'link'):
-                if 'stylesheet' in el.get('rel', '').lower():
-                    # Note this kills alternate stylesheets as well
-                    if not self.allow_element(el):
-                        el.drop_tree()
+            # so a namespaced or upper-case <link> is handled too.  Bulk-remove
+            # (per-element drop_tree() is quadratic with tail text).
+            _bulk_drop(
+                doc,
+                [el for el in _iter_by_local_name(doc, 'link')
+                 # Note this kills alternate stylesheets as well
+                 if 'stylesheet' in el.get('rel', '').lower()
+                 and not self.allow_element(el)],
+                _KILL_MARKER, etree.strip_elements, with_tail=False)
         if self.meta:
             kill_tags.add('meta')
         if self.page_structure:
@@ -675,12 +716,15 @@ class Cleaner:
             # FIXME: is <layer> really embedded?
             # We should get rid of any <param> tags not inside <applet>;
             # These are not really valid anyway.
+            stray_params = []
             for el in list(doc.iter('param')):
                 parent = el.getparent()
                 while parent is not None and parent.tag not in ('applet', 'object'):
                     parent = parent.getparent()
                 if parent is None:
-                    el.drop_tree()
+                    stray_params.append(el)
+            _bulk_drop(doc, stray_params, _KILL_MARKER,
+                       etree.strip_elements, with_tail=False)
             kill_tags.update(('applet',))
             # The alternate contents that are in an iframe are a good fallback:
             remove_tags.update(('iframe', 'embed', 'layer', 'object', 'param'))
@@ -737,34 +781,14 @@ class Cleaner:
                 el.tag = 'div'
             el.clear()
 
-        # Drop the collected elements.  Calling drop_tree()/drop_tag() once
-        # per element is O(n^2) (each call re-indexes its siblings), so use
-        # lxml's C-level bulk strippers instead.  An element can only be spared
-        # individually by allow_element() when a host_whitelist is set and its
-        # tag is one of the embedded-content tags, so only those fall back to
-        # the per-element path.
-        spareable = self._tag_link_attrs if self.host_whitelist else ()
-
-        kill_names = set()
-        while _kill:
-            el = _kill.popleft()
-            if el.tag in spareable:
-                el.drop_tree()
-            else:
-                kill_names.add(el.tag)
-        if kill_names:
-            # with_tail=False keeps each element's tail text, like drop_tree().
-            etree.strip_elements(doc, *kill_names, with_tail=False)
-
-        remove_names = set()
-        while _remove:
-            el = _remove.popleft()
-            if el.tag in spareable:
-                el.drop_tag()
-            else:
-                remove_names.add(el.tag)
-        if remove_names:
-            etree.strip_tags(doc, *remove_names)
+        # Drop the collected elements.  Calling drop_tree()/drop_tag() once per
+        # element is O(n^2) (each call re-indexes its siblings), so rename the
+        # rejected elements to a private marker tag and strip them in one pass.
+        # with_tail=False keeps each killed element's tail text, like
+        # drop_tree().
+        _bulk_drop(doc, _kill, _KILL_MARKER, etree.strip_elements,
+                   with_tail=False)
+        _bulk_drop(doc, _remove, _UNWRAP_MARKER, etree.strip_tags)
 
         if self.remove_unknown_tags:
             if allow_tags:
@@ -787,10 +811,9 @@ class Cleaner:
                     el = bad.pop(0)
                     el.tag = 'div'
                     el.attrib.clear()
-                if bad:
-                    # Unwrap all disallowed tags in one linear pass rather than
-                    # calling drop_tag() per element (which would be O(n^2)).
-                    etree.strip_tags(doc, *{el.tag for el in bad})
+                # Unwrap all disallowed tags in one linear pass rather than
+                # calling drop_tag() per element (which would be O(n^2)).
+                _bulk_drop(doc, bad, _UNWRAP_MARKER, etree.strip_tags)
         # Runs regardless of configuration: the break-out markup is created by
         # the browser from attribute text, so the cleaner never sees it as an
         # element and options like javascript=False cannot catch it.
