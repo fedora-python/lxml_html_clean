@@ -179,7 +179,13 @@ _svg_animation_value_attrs = frozenset(('to', 'from', 'by', 'values'))
 
 
 def _local_name(name):
-    """'{ns}href', 'xlink:href', 'q:HREF' -> 'href'."""
+    """'{ns}href', 'xlink:href', 'q:HREF' -> 'href'.
+
+    Non-string tags (``etree.Comment`` / ``etree.ProcessingInstruction``, which
+    lxml uses as the ``.tag`` of comment and PI nodes) are returned unchanged.
+    """
+    if not isinstance(name, str):
+        return name
     return name.rsplit('}', 1)[-1].rsplit(':', 1)[-1].lower()
 
 
@@ -685,10 +691,15 @@ class Cleaner:
         _kill = deque()
         for el in doc.iter():
             tag = el.tag
-            # Match kill/remove tags without case or namespace too, so an
+            # ``ltag`` matches kill/remove tags without case or namespace, so an
             # XML-parsed tree cannot smuggle <SCRIPT> or an SVG-namespace
-            # <script> past tag removal (comments/PIs keep their function tag).
-            ltag = _local_name(tag) if isinstance(tag, str) else tag
+            # <script> past tag removal.  ``_local_name`` returns non-string
+            # tags (comment/PI nodes) unchanged.
+            # ``tag`` is also checked directly to keep the original exact match:
+            # that is what matches the comment/PI function tags and any
+            # user-supplied kill/remove tag whose spelling we must not normalize
+            # away.
+            ltag = _local_name(tag)
             if tag in kill_tags or ltag in kill_tags:
                 if self.allow_element(el):
                     continue

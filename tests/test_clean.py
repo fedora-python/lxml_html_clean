@@ -337,13 +337,12 @@ class CleanerTest(unittest.TestCase):
         for name in ('OnError', 'ONERROR', 'OnClick', 'ONTOGGLE'):
             xml = ('<div %s><img src="x" %s="document.title=1"/></div>'
                    % (self.XHTML_NS, name))
-            out = self._clean_xhtml(xml, safe_attrs_only=False)
-            self.assertNotIn(name, out, name)
-            self.assertNotIn('document.title', out, name)
-        # default Cleaner was already safe
-        xml = ('<div %s><img src="x" OnError="document.title=1"/></div>'
-               % self.XHTML_NS)
-        self.assertNotIn('OnError', self._clean_xhtml(xml))
+            # safe_attrs_only=False is the fixed case; the default Cleaner was
+            # already safe (its allow-list drops the attribute).
+            for options in ({'safe_attrs_only': False}, {}):
+                out = self._clean_xhtml(xml, **options)
+                self.assertNotIn(name, out, (name, options))
+                self.assertNotIn('document.title', out, (name, options))
 
     def test_uppercase_and_prefixed_link_attribute_scrubbed_in_xhtml(self):
         out = self._clean_xhtml(
