@@ -50,7 +50,7 @@ _replace_css_import = re.compile(
     r'@\s*import', re.I).sub
 
 _looks_like_tag_content = re.compile(
-    r'</?[a-zA-Z]+|\son[a-zA-Z]+\s*=',
+    r'</?[a-zA-Z]+|\son[a-zA-Z]+\s*=|<[!?]|--!?>',
     (re.ASCII)).search
 
 # All kinds of schemes besides just javascript: that can cause
@@ -101,6 +101,30 @@ _breakout_raw_text_elements = frozenset((
 ))
 
 _find_end_tag_names = re.compile(r'</([a-zA-Z][a-zA-Z0-9:_-]*)').findall
+
+
+def _comment_has_unsafe_delimiter(text):
+    """Return True if comment ``text`` contains a delimiter that causes an
+    HTML5 browser to terminate a comment differently from libxml2.
+
+    When serialized as ``<!--{text}-->``, WHATWG HTML5 prematurely closes the
+    comment in several cases that libxml2 accepts as ordinary comment text:
+
+    * Abrupt closing of an empty comment: ``<!-->...-->`` or ``<!---...>``
+      (e.g. from XML/XHTML parsing or programmatic construction), where
+      ``text`` starts with ``>`` or ``->``.
+    * Bang-terminated or repeated-dash closing: ``--!>`` (or ``-->``) inside
+      ``text``, or a leading ``!>`` / ``-!>`` / ``---!>`` (where the opening
+      ``<!--`` combined with the leading characters forms ``--!>`` inside an
+      unclosed outer comment context, or ``<!--...--!>``).
+    * A trailing ``--!`` (which serializes as ``--!-->`` / adjacent ``--!>``).
+    """
+    if not text:
+        return False
+    if '--!>' in text or '-->' in text or text.endswith('--!'):
+        return True
+    stripped = text.lstrip('-')
+    return stripped.startswith('>') or stripped.startswith('!>')
 
 
 def _comment_breaks_out_of_raw_text_ancestor(el):
@@ -919,13 +943,16 @@ class Cleaner:
 
         We also kill comments that would "break out" of a raw-text
         ancestor element (e.g. a ``</noscript>`` smuggled inside a comment
-        nested in ``<noscript>``), because browsers reinterpret those as
+        nested in ``<noscript>``) or that contain HTML5 comment-closing
+        delimiters (``>`` / ``->`` / ``!>`` / ``-!>`` at the start, or
+        ``--!>`` / ``-->`` inside), because browsers reinterpret those as
         live markup even though libxml2 treats them as inert comments.
         """
         self._kill_elements(
             doc,
             lambda el: (_has_conditional_comment(el.text)
-                        or _comment_breaks_out_of_raw_text_ancestor(el)),
+                        or _comment_breaks_out_of_raw_text_ancestor(el)
+                        or _comment_has_unsafe_delimiter(el.text)),
             etree.Comment)
 
     def _kill_elements(self, doc, condition, iterate=None):

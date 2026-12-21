@@ -236,6 +236,97 @@ class CleanerTest(unittest.TestCase):
             '<div></div>',
             Cleaner(comments=False).clean_html(html))
 
+    def test_foreign_style_comment_opener_and_bang_comment_xss(self):
+        # In foreign content (<svg>/<math>), HTML5 parses <style> in Data state,
+        # so an HTML comment opener (<!--), markup declaration (<!, <![CDATA[),
+        # or bogus comment (<?) inside <style> switches the tokenizer out of
+        # normal state and lets a subsequent bang-terminated comment (<!--!>...)
+        # or SSI-shaped attribute break out into live markup.
+        cleaner = Cleaner(comments=False)
+        for tag in ('svg', 'math'):
+            for style_body in (
+                '/*<!--*/',
+                '<!--',
+                '/*<!*/',
+                '<!',
+                '/*<?*/',
+                '<?',
+                '/*<![CDATA[*/',
+                '<![CDATA[',
+                'a{content:"<!--"}',
+            ):
+                html = (f'<{tag}><style>{style_body}</style></{tag}>'
+                        '<!--!><img src=x onerror=alert(1)>-->')
+                out = cleaner.clean_html(html)
+                self.assertNotIn('onerror', out, (tag, style_body))
+                self.assertNotIn('<img', out, (tag, style_body))
+                self.assertNotIn('<!--', out, (tag, style_body))
+                self.assertNotIn('<!', out, (tag, style_body))
+                self.assertNotIn('<?', out, (tag, style_body))
+
+        # Benign CSS rules around a flagged CSS comment must be preserved while
+        # only the dangerous CSS comment is replaced with /* deleted */.
+        out = cleaner.clean_html(
+            '<svg><style>p {color: red;}/*<!--*/h2 {color: blue;}</style></svg>')
+        self.assertEqual(
+            '<svg><style>p {color: red;}/* deleted */h2 {color: blue;}</style></svg>',
+            out)
+
+    def test_foreign_style_markup_opener_with_ssi_attribute_default_cleaner(self):
+        # Even with the default Cleaner() (comments=True), an unclosed HTML5
+        # comment/CDATA/bogus-comment opener in <svg><style> paired with a
+        # libxml2 SSI-serialized attribute must not survive.
+        for style_body, attr_val in (
+            ('/*<!--*/', '<!--x--!><img src=x onerror=alert(1)-->'),
+            ('<!--', '<!--x--!><img src=x onerror=alert(1)-->'),
+            ('/*<![CDATA[*/', '<!--]]><img src=x onerror=alert(1)-->'),
+            ('<![CDATA[', '<!--]]><img src=x onerror=alert(1)-->'),
+            ('/*<!*/', '<!--a><img src=x onerror=alert(1)-->'),
+            ('/*<?*/', '<!--a><img src=x onerror=alert(1)-->'),
+        ):
+            html = f'<svg><style>{style_body}</style></svg><p title="{attr_val}">x</p>'
+            out = clean_html(html)
+            # The style must no longer contain any opener that could swallow
+            # into the attribute value when parsed by an HTML5 browser.
+            style_part = out.split('</style>')[0]
+            self.assertNotIn('<!', style_part, style_body)
+            self.assertNotIn('<?', style_part, style_body)
+
+    def test_unsafe_comment_delimiters_dropped_when_comments_kept(self):
+        # Comments whose body causes premature termination in HTML5 (leading
+        # >, ->, !>, -!>, ---!>, internal --!> or -->, or trailing --!) must
+        # be dropped when comments=False, in both HTML and XHTML trees.
+        cleaner = Cleaner(comments=False)
+        for html in (
+            '<div><!--!><img src=x onerror=alert(1)>--></div>',
+            '<div><!---!><img src=x onerror=alert(1)>--></div>',
+            '<div><!--a--!--></div>',
+        ):
+            out = cleaner.clean_html(html)
+            self.assertNotIn('onerror', out, html)
+            self.assertNotIn('<!--', out, html)
+
+        # In XML-parsed XHTML, <!-->...--> and <!--->...--> are valid XML
+        # comments that HTML5 immediately terminates as abrupt empty comments.
+        for body in (
+            '><img src=x onerror=alert(1)>',
+            '-><img src=x onerror=alert(1)>',
+            '!><img src=x onerror=alert(1)>',
+            '-!><img src=x onerror=alert(1)>',
+        ):
+            xml = f'<div {self.XHTML_NS}><!--{body}--></div>'
+            out = self._clean_xhtml(xml, comments=False)
+            self.assertNotIn('onerror', out, body)
+            self.assertNotIn('<!--', out, body)
+
+        # Programmatic/older-libxml2 comments containing --!> or --> are also
+        # dropped by the helper check.
+        from lxml_html_clean.clean import _comment_has_unsafe_delimiter
+        for text in ('a --!> b', 'a --> b', 'a--!', '---!>x', '--->x'):
+            self.assertTrue(_comment_has_unsafe_delimiter(text), text)
+        for text in ('', ' normal ', '--- header ---', '----', ' a -> b ', ' ! notice '):
+            self.assertFalse(_comment_has_unsafe_delimiter(text), text)
+
     def test_srcdoc_removed_with_safe_attrs_only_false(self):
         # srcdoc is a whole HTML document rendered in the frame and wins
         # over src, so a whitelisted src does not make it safe.
