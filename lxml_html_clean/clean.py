@@ -1153,37 +1153,49 @@ def autolink(el, link_regexes=_link_regexes,
             el[:0] = pre_children
 
 def _link_text(text, link_regexes, avoid_hosts, factory):
-    leading_text = ''
+    # Work with offsets into the original text instead of re-slicing it and
+    # re-searching it from the start for every link found, which made the
+    # whole function quadratic in the number of links.
+    leading_text = None
     links = []
-    last_pos = 0
+    pos = 0
+    next_matches = {}
+
+    def next_match(regex, regex_pos):
+        # Returns (match, first_start): first_start is where the first
+        # candidate (possibly skipped because of avoid_hosts) began.  The
+        # result stays valid only while the current position is <= that.
+        first_start = None
+        while 1:
+            match = regex.search(text, regex_pos)
+            if match is None:
+                return None, (len(text) + 1 if first_start is None else first_start)
+            if first_start is None:
+                first_start = match.start()
+            host = match.group('host')
+            for host_regex in avoid_hosts:
+                if host_regex.search(host):
+                    regex_pos = match.end()
+                    break
+            else:
+                return match, first_start
+
     while 1:
-        best_match, best_pos = None, None
+        best_match = None
         for regex in link_regexes:
-            regex_pos = last_pos
-            while 1:
-                match = regex.search(text, pos=regex_pos)
-                if match is None:
-                    break
-                host = match.group('host')
-                for host_regex in avoid_hosts:
-                    if host_regex.search(host):
-                        regex_pos = match.end()
-                        break
-                else:
-                    break
+            cached = next_matches.get(regex)
+            if cached is None or cached[1] < pos:
+                cached = next_matches[regex] = next_match(regex, pos)
+            match = cached[0]
             if match is None:
                 continue
-            if best_pos is None or match.start() < best_pos:
+            if best_match is None or match.start() < best_match.start():
                 best_match = match
-                best_pos = match.start()
         if best_match is None:
-            # No more matches
             if links:
-                assert not links[-1].tail
-                links[-1].tail = text
+                links[-1].tail = text[pos:]
             else:
-                assert not leading_text
-                leading_text = text
+                leading_text = text[pos:]
             break
         link = best_match.group(0)
         end = best_match.end()
@@ -1191,12 +1203,10 @@ def _link_text(text, link_regexes, avoid_hosts, factory):
             # These punctuation marks shouldn't end a link
             end -= 1
             link = link[:-1]
-        prev_text = text[:best_match.start()]
+        prev_text = text[pos:best_match.start()]
         if links:
-            assert not links[-1].tail
             links[-1].tail = prev_text
         else:
-            assert not leading_text
             leading_text = prev_text
         anchor = factory('a')
         anchor.set('href', link)
@@ -1207,9 +1217,9 @@ def _link_text(text, link_regexes, avoid_hosts, factory):
             body = body[:-1]
         anchor.text = body
         links.append(anchor)
-        text = text[end:]
+        pos = end
     return leading_text, links
-                
+
 def autolink_html(html, *args, **kw):
     result_type = type(html)
     if isinstance(html, (str, bytes)):
