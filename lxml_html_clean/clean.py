@@ -118,6 +118,13 @@ def _comment_has_unsafe_delimiter(text):
       ``<!--`` combined with the leading characters forms ``--!>`` inside an
       unclosed outer comment context, or ``<!--...--!>``).
     * A trailing ``--!`` (which serializes as ``--!-->`` / adjacent ``--!>``).
+
+    A leading ``!>`` or ``-!>`` is inert in a standalone comment (HTML5 only
+    closes on ``--!>`` once the comment has seen ``--``), but it is kept in the
+    unsafe set because such a comment only ever matters when an outer ``<!--``
+    opener (e.g. smuggled into ``<svg><style>``) has already put the tokenizer
+    into the comment state, where ``<!--!>`` does close. Dropping it is defense
+    in depth.
     """
     if not text:
         return False
