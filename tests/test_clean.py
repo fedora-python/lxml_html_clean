@@ -1292,3 +1292,36 @@ class CleanerTest(unittest.TestCase):
         from lxml_html_clean.clean import _has_javascript_scheme
         self.assertTrue(_has_javascript_scheme('data:image/svg+xml;base64,PHN2Zz4='))
         self.assertFalse(_has_javascript_scheme('data:image/png;base64,AAAA'))
+
+    def test_autolink_many_links_not_quadratic(self):
+        # _link_text() re-searched and re-sliced the remaining text for every
+        # link, so autolinking a text with many links was quadratic
+        # (GHSA-v93c-8m8x-93pv).
+        from lxml_html_clean import autolink_html
+        html = '<p>%s</p>' % ' '.join('http://a%d.test/' % i for i in range(20000))
+        start = time.time()
+        result = autolink_html(html)
+        self.assertLess(time.time() - start, 2.0, 'autolink is quadratic')
+        self.assertEqual(result.count('<a href='), 20000)
+
+    def test_autolink_avoided_hosts_not_rescanned(self):
+        # Matches skipped because of avoid_hosts must not be searched again
+        # each time a link from another regex is found before them.
+        from lxml_html_clean import autolink_html
+        html = '<p>%s http://real.test/</p>' % ' '.join(
+            'http://localhost/ mailto:a@b.cd' for _ in range(5000))
+        start = time.time()
+        result = autolink_html(html)
+        self.assertLess(time.time() - start, 2.0, 'autolink rescans avoided hosts')
+        self.assertEqual(result.count('<a href="mailto:a@b.cd">'), 5000)
+        self.assertIn('<a href="http://real.test/">', result)
+        self.assertNotIn('<a href="http://localhost/">', result)
+
+    def test_autolink_output(self):
+        from lxml_html_clean import autolink_html
+        self.assertEqual(
+            autolink_html('<p>see http://localhost/ and mailto:a@b.cd, then http://x.test/p. '
+                          'and http://example.com/ or http://y.test/</p>'),
+            '<p>see http://localhost/ and <a href="mailto:a@b.cd">a@b.cd</a>, then '
+            '<a href="http://x.test/p">http://x.test/p</a>. and http://example.com/ or '
+            '<a href="http://y.test/">http://y.test/</a></p>')

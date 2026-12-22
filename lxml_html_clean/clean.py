@@ -1153,40 +1153,46 @@ def autolink(el, link_regexes=_link_regexes,
             el[:0] = pre_children
 
 def _link_text(text, link_regexes, avoid_hosts, factory):
-    # Work with offsets into the original text instead of re-slicing it and
-    # re-searching it from the start for every link found, which made the
-    # whole function quadratic in the number of links.
+    # Work with offsets into the original text, and keep each regex's
+    # upcoming candidates (the skipped avoid_hosts matches and the next real
+    # match) between iterations.  Searching again from a later position
+    # finds the same candidates unless that position falls inside one of
+    # them, so in practice each part of the text is searched once per regex.
     leading_text = None
     links = []
     pos = 0
-    next_matches = {}
+    pending = {}
 
-    def next_match(regex, regex_pos):
-        # Returns (match, first_start): first_start is where the first
-        # candidate (possibly skipped because of avoid_hosts) began.  The
-        # result stays valid only while the current position is <= that.
-        first_start = None
-        while 1:
-            match = regex.search(text, regex_pos)
-            if match is None:
-                return None, (len(text) + 1 if first_start is None else first_start)
-            if first_start is None:
-                first_start = match.start()
-            host = match.group('host')
-            for host_regex in avoid_hosts:
-                if host_regex.search(host):
-                    regex_pos = match.end()
+    def is_avoided(match):
+        host = match.group('host')
+        for host_regex in avoid_hosts:
+            if host_regex.search(host):
+                return True
+        return False
+
+    def next_match(regex):
+        # Returns the first match at or after pos whose host is not avoided.
+        queue = pending.get(regex)
+        if queue is None:
+            queue = pending[regex] = deque()
+        while queue and queue[0] is not None and queue[0].start() < pos:
+            if queue.popleft().end() > pos:
+                # pos is inside a cached candidate: search again from pos.
+                queue.clear()
+        if not queue:
+            search_pos = pos
+            while 1:
+                match = regex.search(text, search_pos)
+                queue.append(match)
+                if match is None or not is_avoided(match):
                     break
-            else:
-                return match, first_start
+                search_pos = match.end()
+        return queue[-1]
 
     while 1:
         best_match = None
         for regex in link_regexes:
-            cached = next_matches.get(regex)
-            if cached is None or cached[1] < pos:
-                cached = next_matches[regex] = next_match(regex, pos)
-            match = cached[0]
+            match = next_match(regex)
             if match is None:
                 continue
             if best_match is None or match.start() < best_match.start():
