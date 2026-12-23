@@ -3,6 +3,44 @@ lxml_html_clean changelog
 =========================
 
 
+0.4.9 (2026-12-23)
+==================
+
+Bugs fixed
+----------
+
+* Fixed an XSS vulnerability in ``Cleaner(comments=False)`` and in the
+  default ``Cleaner``. In foreign content (``<svg>``/``<math>``), an HTML5
+  browser parses ``<style>`` in data state instead of raw text, so a markup
+  declaration or comment opener such as ``<!--``, ``<!``, ``<?`` or
+  ``<![CDATA[`` inside ``<style>`` -- including one smuggled inside a CSS
+  comment -- put the browser tokenizer into a comment-like state. A
+  bang-terminated comment (``<!--!>``) further ahead, for example in a kept
+  comment or in an attribute value serialized as a server-side include,
+  then closed that state and the following markup ran as live HTML even
+  though libxml2 treated it as inert comment text. Such openers in
+  ``<style>`` are now neutralized (the whole style is removed when the
+  opener sits outside a CSS comment, the CSS comment is replaced with
+  ``/* deleted */`` when it sits inside), and comments that an HTML5
+  browser closes differently from libxml2 (a body starting with ``>`` or
+  ``->``, containing ``--!>`` or ``-->``, or ending in ``--!``) are now
+  dropped when comments are kept. As a side effect of the stricter checks,
+  ``<style>`` content that contains one of these sequences outside a CSS
+  comment (e.g. in a CSS string such as ``content: "<!--"``) now causes the
+  whole style to be removed; previously such content was kept verbatim
+  (GHSA-qgr5-rrvv-9mx2). Reported by @GeniusKangaroo.
+
+* Fixed a quadratic-time denial of service in ``autolink()`` and
+  ``autolink_html()``. ``_link_text()`` re-searched the remaining text and
+  re-sliced it for every link found -- including links skipped because of
+  ``avoid_hosts`` -- so autolinking grew quadratic in the number of links,
+  taking minutes for megabyte-size texts. The text is now processed with
+  offsets into the original string and each regular expression's upcoming
+  candidates are kept between iterations, so every part of the text is
+  searched at most once per regular expression (GHSA-v93c-8m8x-93pv).
+  Reported by Adam Palmer (CWA Security).
+
+
 0.4.8 (2026-12-17)
 ==================
 
