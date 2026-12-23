@@ -1154,10 +1154,15 @@ def autolink(el, link_regexes=_link_regexes,
 
 def _link_text(text, link_regexes, avoid_hosts, factory):
     # Work with offsets into the original text, and keep each regex's
-    # upcoming candidates (the skipped avoid_hosts matches and the next real
-    # match) between iterations.  Searching again from a later position
-    # finds the same candidates unless that position falls inside one of
-    # them, so in practice each part of the text is searched once per regex.
+    # upcoming candidates (the skipped avoid_hosts matches and the next
+    # accepted match) between iterations. Whenever a link is consumed,
+    # every cached candidate starts before the new position, so the
+    # queue is fully drained and the next call searches fresh text --
+    # each part of the text is therefore searched at most once per
+    # regex. A position landing inside a cached candidate (a link from
+    # another regex consumed its start) invalidates the rest of the
+    # queue: the search must restart from the position because a match
+    # starting there may differ from any earlier one.
     leading_text = None
     links = []
     pos = 0
@@ -1187,6 +1192,11 @@ def _link_text(text, link_regexes, avoid_hosts, factory):
                 if match is None or not is_avoided(match):
                     break
                 search_pos = match.end()
+
+        # Search invariant: the queue always ends with the first
+        # non-avoided match found (queue[-1]) or with None once the
+        # regex is exhausted, so queue[-1] is this regex's next
+        # candidate regardless of how many entries were popped.
         return queue[-1]
 
     while 1:
