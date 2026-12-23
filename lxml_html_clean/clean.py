@@ -8,7 +8,7 @@ details.
 
 import copy
 import re
-from collections import deque
+from collections import defaultdict, deque
 from urllib.parse import urlsplit, unquote_plus
 import warnings
 
@@ -1166,7 +1166,7 @@ def _link_text(text, link_regexes, avoid_hosts, factory):
     leading_text = None
     links = []
     pos = 0
-    pending = {}
+    pending = defaultdict(deque)
 
     def is_avoided(match):
         host = match.group('host')
@@ -1177,9 +1177,7 @@ def _link_text(text, link_regexes, avoid_hosts, factory):
 
     def next_match(regex):
         # Returns the first match at or after pos whose host is not avoided.
-        queue = pending.get(regex)
-        if queue is None:
-            queue = pending[regex] = deque()
+        queue = pending[regex]
         while queue and queue[0] is not None and queue[0].start() < pos:
             if queue.popleft().end() > pos:
                 # pos is inside a cached candidate: search again from pos.
