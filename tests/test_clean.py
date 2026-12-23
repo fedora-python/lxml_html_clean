@@ -1317,6 +1317,25 @@ class CleanerTest(unittest.TestCase):
         self.assertIn('<a href="http://real.test/">', result)
         self.assertNotIn('<a href="http://localhost/">', result)
 
+    def test_word_break_many_long_words_not_quadratic(self):
+        # _break_text() called text.replace() once per long word, rescanning
+        # the whole text each time, so many long words were quadratic.
+        from lxml_html_clean import word_break_html
+        html = '<p>%s</p>' % ' '.join('x' * 50 + str(i) for i in range(20000))
+        start = time.time()
+        result = word_break_html(html)
+        self.assertLess(time.time() - start, 2.0, 'word_break is quadratic')
+        self.assertEqual(result.count('\u200b'), 20000)
+
+    def test_word_break_output(self):
+        from lxml_html_clean.clean import _break_text, _insert_break
+        self.assertEqual(
+            _break_text('short ' + 'a' * 45 + ' http://example.com/' + 'b' * 40 + ' end', 40, '|'),
+            'short ' + 'a' * 40 + '|aaaaa http://example.com/' + 'b' * 21 + '|' + 'b' * 19 + ' end')
+        self.assertEqual(
+            _insert_break('a' * 35 + '/' + 'b' * 35 + '/' + 'c' * 20 + '/' + 'd' * 30, 40, '|'),
+            'a' * 35 + '/|' + 'b' * 35 + '/|' + 'c' * 20 + '/' + 'd' * 19 + '|' + 'd' * 11)
+
     def test_autolink_output(self):
         from lxml_html_clean import autolink_html
         self.assertEqual(

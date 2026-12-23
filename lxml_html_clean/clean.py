@@ -1299,31 +1299,37 @@ def word_break_html(html, *args, **kw):
     word_break(doc, *args, **kw)
     return _transform_result(result_type, doc)
 
+_word_re = re.compile(r'\S+')
+
 def _break_text(text, max_width, break_character):
-    words = text.split()
-    for word in words:
+    # Break each over-long word in one pass.
+    def _break_word(match):
+        word = match.group(0)
         if len(word) > max_width:
-            replacement = _insert_break(word, max_width, break_character)
-            text = text.replace(word, replacement)
-    return text
+            return _insert_break(word, max_width, break_character)
+        return word
+    return _word_re.sub(_break_word, text)
 
 _break_prefer_re = re.compile(r'[^a-z]', re.I)
 
 def _insert_break(word, width, break_character):
-    orig_word = word
-    result = ''
-    while len(word) > width:
-        start = word[:width]
-        breaks = list(_break_prefer_re.finditer(start))
-        if breaks:
-            last_break = breaks[-1]
+    # Walk the word by offset to avoid re-slicing it for every chunk.
+    parts = []
+    pos = 0
+    while len(word) - pos > width:
+        end = width
+        last_break = None
+        for last_break in _break_prefer_re.finditer(word, pos, pos + width):
+            pass
+        if last_break is not None:
             # Only walk back up to 10 characters to find a nice break:
-            if last_break.end() > width-10:
+            if last_break.end() - pos > width-10:
                 # FIXME: should the break character be at the end of the
                 # chunk, or the beginning of the next chunk?
-                start = word[:last_break.end()]
-        result += start + break_character
-        word = word[len(start):]
-    result += word
-    return result
+                end = last_break.end() - pos
+        parts.append(word[pos:pos + end])
+        parts.append(break_character)
+        pos += end
+    parts.append(word[pos:])
+    return ''.join(parts)
     

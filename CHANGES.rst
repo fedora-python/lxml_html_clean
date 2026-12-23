@@ -3,6 +3,18 @@ lxml_html_clean changelog
 =========================
 
 
+Unreleased
+==========
+
+Bugs fixed
+----------
+
+* ``word_break()`` and ``word_break_html()`` no longer take quadratic time on
+  text with many long words or with very long words. A long word that also
+  occurs inside another word no longer causes that other word to be broken at
+  the wrong position.
+
+
 0.4.9 (2026-12-23)
 ==================
 
